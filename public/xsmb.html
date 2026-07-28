@@ -33,7 +33,10 @@
         <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-history" type="button" role="tab">Lịch sử</button>
       </li>
       <li class="nav-item" role="presentation">
-        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-stats" type="button" role="tab">Thống kê tần suất</button>
+        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-stats" type="button" role="tab">Tần suất</button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-cau" type="button" role="tab">🔍 Soi Cầu</button>
       </li>
     </ul>
 
@@ -78,6 +81,56 @@
           <button id="btn-stats" class="btn btn-primary">Tính thống kê</button>
         </div>
         <div id="stats-area"></div>
+      </div>
+
+      <!-- Tab: Soi Cầu -->
+      <div class="tab-pane fade" id="tab-cau" role="tabpanel">
+        <div class="card mb-3">
+          <div class="card-body">
+            <div class="row g-2 align-items-end">
+              <div class="col-auto">
+                <label class="form-label mb-1">Số nguồn (2 chữ số cuối)</label>
+                <input type="text" id="cau-src-num" class="form-control mono" style="max-width:80px"
+                       placeholder="vd: 37" maxlength="2" pattern="\d{1,2}">
+              </div>
+              <div class="col-auto">
+                <label class="form-label mb-1">Xuất hiện ở vị trí</label>
+                <select id="cau-src-pos" class="form-select" style="max-width:200px">
+                  <option value="any">Bất kỳ giải nào</option>
+                  <option value="db">Đặc biệt (đuôi 2 số)</option>
+                  <option value="g1">Giải Nhất</option>
+                  <option value="g2">Giải Nhì</option>
+                  <option value="g3">Giải Ba</option>
+                  <option value="g4">Giải Tư</option>
+                  <option value="g5">Giải Năm</option>
+                  <option value="g6">Giải Sáu</option>
+                  <option value="g7">Giải Bảy</option>
+                </select>
+              </div>
+              <div class="col-auto">
+                <label class="form-label mb-1">Trong vòng</label>
+                <select id="cau-window" class="form-select" style="max-width:150px">
+                  <option value="14">14 ngày</option>
+                  <option value="30" selected>30 ngày</option>
+                  <option value="60">60 ngày</option>
+                  <option value="90">90 ngày</option>
+                </select>
+              </div>
+              <div class="col-auto">
+                <label class="form-label mb-1">Ngày hôm sau offset</label>
+                <select id="cau-offset" class="form-select" style="max-width:130px">
+                  <option value="1" selected>+1 ngày</option>
+                  <option value="2">+2 ngày</option>
+                  <option value="3">+3 ngày</option>
+                </select>
+              </div>
+              <div class="col-auto">
+                <button id="btn-cau" class="btn btn-warning fw-bold">Soi Cầu</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="cau-area"></div>
       </div>
     </div>
   </div>

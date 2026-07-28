@@ -244,3 +244,175 @@ document.getElementById('btn-stats').addEventListener('click', async () => {
     area.innerHTML = `<div class="alert alert-danger">Lỗi: ${e.message}</div>`;
   }
 });
+
+// ── Soi Cầu ──────────────────────────────────────────────────────────────────
+
+// Lấy tập hợp lô 2 số từ một row theo vị trí giải được chọn
+function getLoByPos(row, pos) {
+  const sets = {
+    any: () => getLo(row),
+    db:  () => [pad(row.special, 5).slice(-2)],
+    g1:  () => [pad(row.prize1,  5).slice(-2)],
+    g2:  () => row.prize2.map(n => pad(n, 5).slice(-2)),
+    g3:  () => row.prize3.map(n => pad(n, 5).slice(-2)),
+    g4:  () => row.prize4.map(n => pad(n, 4).slice(-2)),
+    g5:  () => row.prize5.map(n => pad(n, 4).slice(-2)),
+    g6:  () => row.prize6.map(n => pad(n, 3).slice(-2)),
+    g7:  () => row.prize7.map(n => pad(n, 2).slice(-2)),
+  };
+  return new Set((sets[pos] || sets.any)());
+}
+
+// Render kết quả tóm tắt một row (dùng trong bảng soi cầu)
+function rowSummary(row) {
+  return {
+    db:  pad(row.special, 5),
+    g1:  pad(row.prize1,  5),
+    g7:  row.prize7.map(n => pad(n, 2)).join(' '),
+    lo:  getLo(row)
+  };
+}
+
+function renderCauResult(srcNum, srcPos, offset, window, cases) {
+  const posLabel = {
+    any:'bất kỳ giải', db:'Đặc biệt', g1:'Giải Nhất',
+    g2:'Giải Nhì', g3:'Giải Ba', g4:'Giải Tư',
+    g5:'Giải Năm', g6:'Giải Sáu', g7:'Giải Bảy'
+  };
+
+  if (cases.length === 0) {
+    return `<div class="alert alert-warning">
+      Số <strong>${srcNum}</strong> không xuất hiện ở <strong>${posLabel[srcPos]}</strong>
+      trong ${window} ngày gần nhất. Thử mở rộng cửa sổ hoặc đổi vị trí.
+    </div>`;
+  }
+
+  // Đếm tần suất lô ở ngày hôm sau (offset)
+  const freq = {};
+  for (let i = 0; i < 100; i++) freq[i.toString().padStart(2,'0')] = 0;
+  for (const c of cases) {
+    for (const lo of c.nextLo) freq[lo]++;
+  }
+
+  const sorted  = Object.entries(freq).sort((a, b) => b[1] - a[1]);
+  const top5    = sorted.slice(0, 5).filter(([,c]) => c > 0);
+  const n       = cases.length;
+
+  // Màu badge theo tỉ lệ
+  function badgeCls(cnt) {
+    const r = cnt / n;
+    if (r >= 0.6) return 'bg-danger';
+    if (r >= 0.4) return 'bg-warning text-dark';
+    if (r >= 0.25) return 'bg-info text-dark';
+    return 'bg-secondary';
+  }
+
+  // Cảnh báo mẫu nhỏ
+  const sampleWarn = n < 5
+    ? `<div class="alert alert-warning py-2 small mb-3">
+        ⚠️ Chỉ có <strong>${n} lần</strong> — mẫu quá nhỏ, kết quả mang tính tham khảo, chưa đủ căn cứ thống kê.
+       </div>`
+    : '';
+
+  // Bảng các trường hợp
+  const tableRows = cases.map(c => {
+    const highlight = c.nextLo.includes(srcNum) ? 'table-success' : '';
+    return `<tr class="${highlight}">
+      <td>${fmtDate(c.date)}</td>
+      <td class="mono text-danger fw-bold">${c.srcDB}</td>
+      <td class="mono small">${c.srcG7}</td>
+      <td class="mono text-danger fw-bold">${c.nextDB}</td>
+      <td class="mono small">${c.nextG7}</td>
+      <td class="mono small text-muted">${c.nextLo.slice(0,10).join(' ')}</td>
+    </tr>`;
+  }).join('');
+
+  const top5html = top5.map(([num, cnt]) =>
+    `<span class="badge ${badgeCls(cnt)} me-2 fs-6">${num}
+      <small class="fw-normal">${cnt}/${n} = ${Math.round(cnt/n*100)}%</small>
+    </span>`
+  ).join('');
+
+  return `
+    <div class="mb-3">
+      <strong>Số ${srcNum}</strong> xuất hiện ở <strong>${posLabel[srcPos]}</strong>:
+      <span class="badge bg-primary ms-1">${n} lần / ${window} ngày</span>
+      ${n < 5 ? '<span class="badge bg-warning text-dark ms-1">Mẫu nhỏ</span>' : ''}
+    </div>
+    ${sampleWarn}
+
+    <div class="card mb-3">
+      <div class="card-header fw-bold">
+        Lô xuất hiện nhiều nhất ở <strong>+${offset} ngày sau</strong> (trong ${n} lần)
+      </div>
+      <div class="card-body">
+        ${top5html || '<span class="text-muted">Không đủ dữ liệu</span>'}
+        <div class="mt-2 small text-muted">
+          Nền kỳ vọng mỗi lô: ~${Math.round(27/100*100)}% (27 số/100 ô mỗi kỳ).
+          Chỉ đáng chú ý khi tỉ lệ <strong>cao hơn rõ rệt</strong> và mẫu <strong>≥ 5 lần</strong>.
+        </div>
+      </div>
+    </div>
+
+    <div class="table-responsive">
+      <table class="table table-sm table-bordered table-hover">
+        <thead class="table-dark">
+          <tr>
+            <th>Ngày nguồn</th>
+            <th>ĐB hôm đó</th>
+            <th>G7 hôm đó</th>
+            <th>ĐB +${offset} ngày</th>
+            <th>G7 +${offset} ngày</th>
+            <th>Lô hôm sau (đầu)</th>
+          </tr>
+        </thead>
+        <tbody>${tableRows}</tbody>
+      </table>
+    </div>
+    <p class="text-muted small">🟢 Hàng xanh = hôm sau số <strong>${srcNum}</strong> tiếp tục xuất hiện.</p>
+  `;
+}
+
+document.getElementById('btn-cau').addEventListener('click', async () => {
+  const srcRaw = document.getElementById('cau-src-num').value.trim();
+  const srcPos = document.getElementById('cau-src-pos').value;
+  const window = parseInt(document.getElementById('cau-window').value);
+  const offset = parseInt(document.getElementById('cau-offset').value);
+  const area   = document.getElementById('cau-area');
+
+  if (!srcRaw || !/^\d{1,2}$/.test(srcRaw)) {
+    area.innerHTML = '<div class="alert alert-danger">Nhập đúng 2 chữ số (00–99).</div>';
+    return;
+  }
+  const srcNum = srcRaw.padStart(2, '0');
+  area.innerHTML = '<div class="text-muted p-2">Đang tìm kiếm...</div>';
+
+  try {
+    const rows   = await loadData();
+    const recent = rows.slice(-window);
+    const cases  = [];
+
+    for (let i = 0; i < recent.length - offset; i++) {
+      const row     = recent[i];
+      const loSet   = getLoByPos(row, srcPos);
+      if (!loSet.has(srcNum)) continue;
+
+      const nextRow = recent[i + offset];
+      const s = rowSummary(row);
+      const ns = rowSummary(nextRow);
+
+      cases.push({
+        date:   row.date,
+        srcDB:  s.db,
+        srcG7:  s.g7,
+        nextDB: ns.db,
+        nextG7: ns.g7,
+        nextLo: ns.lo
+      });
+    }
+
+    area.innerHTML = renderCauResult(srcNum, srcPos, offset, window, cases);
+  } catch (e) {
+    area.innerHTML = `<div class="alert alert-danger">Lỗi: ${e.message}</div>`;
+  }
+});

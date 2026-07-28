@@ -273,7 +273,7 @@ function rowSummary(row) {
   };
 }
 
-function renderCauResult(srcNum, srcPos, offset, window, cases) {
+function renderCauResult(srcNum, srcPos, offset, winDays, cases, allRows) {
   const posLabel = {
     any:'bất kỳ giải', db:'Đặc biệt', g1:'Giải Nhất',
     g2:'Giải Nhì', g3:'Giải Ba', g4:'Giải Tư',
@@ -283,102 +283,143 @@ function renderCauResult(srcNum, srcPos, offset, window, cases) {
   if (cases.length === 0) {
     return `<div class="alert alert-warning">
       Số <strong>${srcNum}</strong> không xuất hiện ở <strong>${posLabel[srcPos]}</strong>
-      trong ${window} ngày gần nhất. Thử mở rộng cửa sổ hoặc đổi vị trí.
+      trong ${winDays} ngày gần nhất. Thử mở rộng cửa sổ hoặc đổi vị trí.
     </div>`;
   }
 
-  // Đếm tần suất lô ở ngày hôm sau (offset)
-  const freq = {};
-  for (let i = 0; i < 100; i++) freq[i.toString().padStart(2,'0')] = 0;
-  for (const c of cases) {
-    for (const lo of c.nextLo) freq[lo]++;
+  const n = cases.length;
+
+  // Tính baseline thật từ toàn bộ lịch sử
+  const baseFreq = {};
+  for (let i = 0; i < 100; i++) baseFreq[i.toString().padStart(2,'0')] = 0;
+  for (const row of allRows) for (const lo of getLo(row)) baseFreq[lo]++;
+  const totalRows = allRows.length;
+
+  // Đếm tần suất lô ở ngày hôm sau trong các cases
+  const hitFreq = {};
+  for (let i = 0; i < 100; i++) hitFreq[i.toString().padStart(2,'0')] = 0;
+  for (const c of cases) for (const lo of c.nextLo) hitFreq[lo]++;
+
+  // Tính Lift cho mỗi số, lọc ứng viên có triển vọng
+  const candidates = Object.entries(hitFreq).map(([num, hits]) => {
+    const rate     = hits / n;
+    const baseline = (baseFreq[num] || 0) / totalRows;
+    const lift     = baseline > 0 ? rate / baseline : 0;
+    return { num, hits, rate, baseline, lift };
+  }).filter(c => c.hits >= 2 && c.lift > 1.0)
+    .sort((a, b) => b.lift - a.lift);
+
+  const top3 = candidates.slice(0, 3);
+
+  // Xếp loại mức độ tin cậy
+  function conf(c) {
+    if (n >= 8 && c.lift >= 1.5)  return { label:'Cao',         cls:'success',  icon:'🟢' };
+    if (n >= 5 && c.lift >= 1.25) return { label:'Trung bình',  cls:'warning',  icon:'🟡' };
+    return                               { label:'Thấp',         cls:'secondary',icon:'⚪' };
   }
 
-  const sorted  = Object.entries(freq).sort((a, b) => b[1] - a[1]);
-  const top5    = sorted.slice(0, 5).filter(([,c]) => c > 0);
-  const n       = cases.length;
-
-  // Màu badge theo tỉ lệ
-  function badgeCls(cnt) {
-    const r = cnt / n;
-    if (r >= 0.6) return 'bg-danger';
-    if (r >= 0.4) return 'bg-warning text-dark';
-    if (r >= 0.25) return 'bg-info text-dark';
-    return 'bg-secondary';
-  }
+  // Card ứng viên
+  const candidateSection = top3.length === 0
+    ? `<div class="alert alert-secondary mb-3">
+         Không có ứng viên nổi bật (cần Lift > 1.0 và ≥ 2 lần trùng).
+         Thử mở rộng cửa sổ hoặc chọn vị trí khác.
+       </div>`
+    : `<div class="row g-2 mb-3">
+        ${top3.map((c, idx) => {
+          const cf   = conf(c);
+          const rank = ['🥇','🥈','🥉'][idx];
+          const txtCls = cf.cls === 'warning' ? 'text-dark' : 'text-white';
+          return `<div class="col-auto">
+            <div class="card h-100 border-${cf.cls} text-center shadow-sm" style="min-width:140px">
+              <div class="card-header bg-${cf.cls} ${txtCls} py-1 small fw-bold">
+                ${rank} Ứng viên ${idx+1} &nbsp;${cf.icon} ${cf.label}
+              </div>
+              <div class="card-body py-3 px-2">
+                <div class="mono fw-bold text-danger" style="font-size:2.6em;line-height:1">${c.num}</div>
+                <div class="mt-1 small">
+                  <span class="text-dark fw-bold">${c.hits}/${n}</span>
+                  <span class="text-muted"> = ${Math.round(c.rate*100)}%</span>
+                </div>
+                <div class="small text-muted">Nền: ${Math.round(c.baseline*100)}%</div>
+                <div class="mt-1">
+                  <span class="badge bg-${cf.cls} ${txtCls}">Lift ${c.lift.toFixed(2)}×</span>
+                </div>
+              </div>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+      <div class="small text-muted mb-3">
+        <strong>Lift</strong> = tỉ lệ xuất hiện sau trigger ÷ nền thống kê.
+        Lift 1.5× nghĩa là xác suất cao hơn 50% so với ngày bình thường.
+        Cần Lift ≥ 1.5 <em>và</em> ≥ 8 lần để có căn cứ rõ.
+      </div>`;
 
   // Cảnh báo mẫu nhỏ
   const sampleWarn = n < 5
     ? `<div class="alert alert-warning py-2 small mb-3">
-        ⚠️ Chỉ có <strong>${n} lần</strong> — mẫu quá nhỏ, kết quả mang tính tham khảo, chưa đủ căn cứ thống kê.
+        ⚠️ Chỉ <strong>${n} lần</strong> — mẫu nhỏ, quan sát tham khảo thôi, chưa đủ độ tin cậy thống kê.
        </div>`
     : '';
 
-  // Bảng các trường hợp
+  // Bảng chi tiết — in đậm các số ứng viên
+  const top3Nums = new Set(top3.map(c => c.num));
   const tableRows = cases.map(c => {
-    const highlight = c.nextLo.includes(srcNum) ? 'table-success' : '';
-    return `<tr class="${highlight}">
+    const hasCandidate = c.nextLo.some(lo => top3Nums.has(lo));
+    const rowCls       = hasCandidate ? 'table-success' : '';
+    const loHtml       = c.nextLo.map(lo =>
+      top3Nums.has(lo)
+        ? `<strong class="text-danger">[${lo}]</strong>`
+        : `<span class="text-muted">${lo}</span>`
+    ).join(' ');
+    return `<tr class="${rowCls}">
       <td>${fmtDate(c.date)}</td>
       <td class="mono text-danger fw-bold">${c.srcDB}</td>
       <td class="mono small">${c.srcG7}</td>
       <td class="mono text-danger fw-bold">${c.nextDB}</td>
       <td class="mono small">${c.nextG7}</td>
-      <td class="mono small text-muted">${c.nextLo.slice(0,10).join(' ')}</td>
+      <td class="mono small">${loHtml}</td>
     </tr>`;
   }).join('');
 
-  const top5html = top5.map(([num, cnt]) =>
-    `<span class="badge ${badgeCls(cnt)} me-2 fs-6">${num}
-      <small class="fw-normal">${cnt}/${n} = ${Math.round(cnt/n*100)}%</small>
-    </span>`
-  ).join('');
-
   return `
-    <div class="mb-3">
-      <strong>Số ${srcNum}</strong> xuất hiện ở <strong>${posLabel[srcPos]}</strong>:
-      <span class="badge bg-primary ms-1">${n} lần / ${window} ngày</span>
-      ${n < 5 ? '<span class="badge bg-warning text-dark ms-1">Mẫu nhỏ</span>' : ''}
+    <div class="d-flex align-items-center gap-2 mb-3 flex-wrap">
+      <span>Số <strong class="mono fs-5">${srcNum}</strong> tại <strong>${posLabel[srcPos]}</strong></span>
+      <span class="badge bg-primary">Xuất hiện ${n} lần / ${winDays} ngày</span>
+      <span class="text-muted small">→ +${offset} ngày sau</span>
     </div>
     ${sampleWarn}
 
-    <div class="card mb-3">
-      <div class="card-header fw-bold">
-        Lô xuất hiện nhiều nhất ở <strong>+${offset} ngày sau</strong> (trong ${n} lần)
-      </div>
-      <div class="card-body">
-        ${top5html || '<span class="text-muted">Không đủ dữ liệu</span>'}
-        <div class="mt-2 small text-muted">
-          Nền kỳ vọng mỗi lô: ~${Math.round(27/100*100)}% (27 số/100 ô mỗi kỳ).
-          Chỉ đáng chú ý khi tỉ lệ <strong>cao hơn rõ rệt</strong> và mẫu <strong>≥ 5 lần</strong>.
-        </div>
-      </div>
-    </div>
+    <div class="fw-bold mb-2">Ứng viên lô ngày +${offset} (trong 27 giải):</div>
+    ${candidateSection}
 
-    <div class="table-responsive">
-      <table class="table table-sm table-bordered table-hover">
-        <thead class="table-dark">
-          <tr>
-            <th>Ngày nguồn</th>
-            <th>ĐB hôm đó</th>
-            <th>G7 hôm đó</th>
-            <th>ĐB +${offset} ngày</th>
-            <th>G7 +${offset} ngày</th>
-            <th>Lô hôm sau (đầu)</th>
-          </tr>
-        </thead>
-        <tbody>${tableRows}</tbody>
-      </table>
-    </div>
-    <p class="text-muted small">🟢 Hàng xanh = hôm sau số <strong>${srcNum}</strong> tiếp tục xuất hiện.</p>
+    <details>
+      <summary class="text-muted small" style="cursor:pointer">
+        Xem bảng chi tiết ${n} lần ▾
+      </summary>
+      <div class="table-responsive mt-2">
+        <table class="table table-sm table-bordered table-hover">
+          <thead class="table-dark">
+            <tr>
+              <th>Ngày nguồn</th><th>ĐB hôm đó</th><th>G7 hôm đó</th>
+              <th>ĐB +${offset}</th><th>G7 +${offset}</th>
+              <th>Lô hôm sau (<span class="text-danger fw-bold">[ứng viên]</span>)</th>
+            </tr>
+          </thead>
+          <tbody>${tableRows}</tbody>
+        </table>
+      </div>
+      <p class="text-muted small mt-1">🟢 Hàng xanh = ít nhất 1 ứng viên xuất hiện hôm sau.</p>
+    </details>
   `;
 }
 
 document.getElementById('btn-cau').addEventListener('click', async () => {
-  const srcRaw = document.getElementById('cau-src-num').value.trim();
-  const srcPos = document.getElementById('cau-src-pos').value;
-  const window = parseInt(document.getElementById('cau-window').value);
-  const offset = parseInt(document.getElementById('cau-offset').value);
-  const area   = document.getElementById('cau-area');
+  const srcRaw  = document.getElementById('cau-src-num').value.trim();
+  const srcPos  = document.getElementById('cau-src-pos').value;
+  const winDays = parseInt(document.getElementById('cau-window').value);
+  const offset  = parseInt(document.getElementById('cau-offset').value);
+  const area    = document.getElementById('cau-area');
 
   if (!srcRaw || !/^\d{1,2}$/.test(srcRaw)) {
     area.innerHTML = '<div class="alert alert-danger">Nhập đúng 2 chữ số (00–99).</div>';
@@ -388,18 +429,18 @@ document.getElementById('btn-cau').addEventListener('click', async () => {
   area.innerHTML = '<div class="text-muted p-2">Đang tìm kiếm...</div>';
 
   try {
-    const rows   = await loadData();
-    const recent = rows.slice(-window);
-    const cases  = [];
+    const allRows = await loadData();
+    const recent  = allRows.slice(-winDays);
+    const cases   = [];
 
     for (let i = 0; i < recent.length - offset; i++) {
-      const row     = recent[i];
-      const loSet   = getLoByPos(row, srcPos);
+      const row    = recent[i];
+      const loSet  = getLoByPos(row, srcPos);
       if (!loSet.has(srcNum)) continue;
 
       const nextRow = recent[i + offset];
-      const s = rowSummary(row);
-      const ns = rowSummary(nextRow);
+      const s       = rowSummary(row);
+      const ns      = rowSummary(nextRow);
 
       cases.push({
         date:   row.date,
@@ -411,7 +452,7 @@ document.getElementById('btn-cau').addEventListener('click', async () => {
       });
     }
 
-    area.innerHTML = renderCauResult(srcNum, srcPos, offset, window, cases);
+    area.innerHTML = renderCauResult(srcNum, srcPos, offset, winDays, cases, allRows);
   } catch (e) {
     area.innerHTML = `<div class="alert alert-danger">Lỗi: ${e.message}</div>`;
   }

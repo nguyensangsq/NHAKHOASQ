@@ -38,6 +38,9 @@
       <li class="nav-item" role="presentation">
         <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-cau" type="button" role="tab">🔍 Soi Cầu</button>
       </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-ref" type="button" role="tab">🎯 Tham Chiếu</button>
+      </li>
     </ul>
 
     <div class="tab-content">
@@ -131,6 +134,16 @@
           </div>
         </div>
         <div id="cau-area"></div>
+      </div>
+      <!-- Tab: Tham Chiếu -->
+      <div class="tab-pane fade" id="tab-ref" role="tabpanel">
+        <div class="d-flex gap-2 mb-3 align-items-center flex-wrap">
+          <label class="mb-0 me-1">Dựa trên ngày</label>
+          <input type="date" id="ref-date" class="form-control" style="max-width:180px">
+          <button id="btn-ref" class="btn btn-warning fw-bold">🎯 Tạo Tham Chiếu</button>
+          <span class="text-muted small">(để trống = dùng ngày mới nhất)</span>
+        </div>
+        <div id="ref-area"><div class="text-muted text-center p-4">Bấm "Tạo Tham Chiếu" để xem dự đoán tổng hợp cho ngày mai.</div></div>
       </div>
     </div>
   </div>

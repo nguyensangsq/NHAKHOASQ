@@ -457,3 +457,311 @@ document.getElementById('btn-cau').addEventListener('click', async () => {
     area.innerHTML = `<div class="alert alert-danger">Lỗi: ${e.message}</div>`;
   }
 });
+
+// ── Tham Chiếu — tổng hợp 7 tín hiệu ────────────────────────────────────────
+
+function computeReference(allRows, baseDate) {
+  // baseDate: YYYY-MM-DD — kỳ "hôm nay" để lấy trigger
+  const idx = baseDate
+    ? allRows.findIndex(r => r.date === baseDate)
+    : allRows.length - 1;
+  if (idx < 10) return null;
+
+  const today   = allRows[idx];
+  const history = allRows.slice(0, idx);   // lịch sử trước ngày trigger
+  const N       = history.length;
+  const next    = allRows[idx + 1] ?? null; // kết quả ngày hôm sau (nếu có)
+
+  const todayLoArr = getLo(today);
+  const todayLoSet = new Set(todayLoArr);
+  const allLo      = Array.from({length: 100}, (_, i) => i.toString().padStart(2, '0'));
+
+  // Tiền tính mảng lô cho mỗi ngày lịch sử (tránh gọi lại nhiều lần)
+  const histLo = history.map(r => getLo(r));
+
+  // Chỉ mục ngược: lô → danh sách index ngày có lô đó
+  const loIdx = {};
+  for (const lo of allLo) loIdx[lo] = [];
+  for (let i = 0; i < N; i++)
+    for (const lo of histLo[i]) loIdx[lo].push(i);
+
+  // Baseline toàn lịch sử
+  const baseCnt = {};
+  for (const lo of allLo) baseCnt[lo] = 0;
+  for (let i = 0; i < N; i++) for (const lo of histLo[i]) baseCnt[lo]++;
+  const baseRate = lo => baseCnt[lo] / N;
+
+  const scores = {}, sigs = {};
+  for (const lo of allLo) { scores[lo] = 0; sigs[lo] = []; }
+
+  // Khoảng cách "gan" cho từng lô
+  const lastSeen = {};
+  for (let i = 0; i < N; i++) for (const lo of histLo[i]) lastSeen[lo] = i;
+  const gapOf = lo => N - (lastSeen[lo] ?? -1);
+
+  // S1 — Lô Gan
+  for (const lo of allLo) {
+    if (todayLoSet.has(lo)) continue;
+    const gap = gapOf(lo);
+    if (gap >= 5) {
+      scores[lo] += Math.min(gap / 20, 3.0);
+      sigs[lo].push(`Gan ${gap}ngày`);
+    }
+  }
+
+  // S2 — Lô Nóng 14 ngày
+  const cnt14 = {};
+  for (const lo of allLo) cnt14[lo] = 0;
+  for (const row of histLo.slice(-14)) for (const lo of row) cnt14[lo]++;
+  const avg14 = 14 * 27 / 100;
+  for (const lo of allLo) {
+    if (todayLoSet.has(lo)) continue;
+    const w = (cnt14[lo] - avg14) / Math.max(avg14, 1) * 1.5;
+    if (w > 0.3) { scores[lo] += w; sigs[lo].push(`Nóng ${cnt14[lo]}lần/14ngày`); }
+  }
+
+  // S3 — Pair Lift (từng trigger lô → target lô ngày sau)
+  const pairH = {}, pairT = {};
+  for (const lo of allLo) { pairH[lo] = 0; pairT[lo] = 0; }
+  for (const a of todayLoSet) {
+    const days = loIdx[a] || [];
+    for (const i of days) {
+      if (i + 1 >= N) continue;
+      const nextLoSet = new Set(histLo[i + 1]);
+      for (const bk of allLo) {
+        pairT[bk]++;
+        if (nextLoSet.has(bk)) pairH[bk]++;
+      }
+    }
+  }
+  for (const bk of allLo) {
+    if (todayLoSet.has(bk) || pairT[bk] < 80) continue;
+    const lift = (pairH[bk] / pairT[bk]) / Math.max(baseRate(bk), 0.001);
+    if (lift > 1.08) {
+      scores[bk] += (lift - 1) * 2.5;
+      sigs[bk].push(`Lift ${lift.toFixed(2)}×`);
+    }
+  }
+
+  // S4 — Đầu hot 30 ngày
+  const dauC = {};
+  for (let d = 0; d < 10; d++) dauC[d] = 0;
+  for (const row of histLo.slice(-30)) for (const lo of row) dauC[+lo[0]]++;
+  const todayDau  = new Set(todayLoArr.map(lo => lo[0]));
+  const dauHot    = Object.entries(dauC).sort((a,b)=>b[1]-a[1]).map(([d])=>d).filter(d=>!todayDau.has(d)).slice(0,2);
+  for (const d of dauHot)
+    for (let t = 0; t < 10; t++) {
+      const lo = `${d}${t}`;
+      if (!todayLoSet.has(lo)) { scores[lo] += 0.8; sigs[lo].push(`Đầu hot: ${d}x`); }
+    }
+
+  // S5 — Đuôi hot 30 ngày
+  const duoiC = {};
+  for (let d = 0; d < 10; d++) duoiC[d] = 0;
+  for (const row of histLo.slice(-30)) for (const lo of row) duoiC[+lo[1]]++;
+  const todayDuoi = new Set(todayLoArr.map(lo => lo[1]));
+  const duoiHot   = Object.entries(duoiC).sort((a,b)=>b[1]-a[1]).map(([d])=>d).filter(d=>!todayDuoi.has(d)).slice(0,2);
+  for (const d of duoiHot)
+    for (let h = 0; h < 10; h++) {
+      const lo = `${h}${d}`;
+      if (!todayLoSet.has(lo)) { scores[lo] += 0.8; sigs[lo].push(`Đuôi hot: x${d}`); }
+    }
+
+  // S6 — Ghép Giải Đặc Biệt
+  const dbLo2  = pad(today.special, 5).slice(-2);
+  const dbDuoi = dbLo2[1];
+  const dbDau  = dbLo2[0];
+  for (let x = 0; x < 10; x++) {
+    for (const lo of [`${x}${dbDuoi}`, `${dbDuoi}${x}`]) {
+      if (!todayLoSet.has(lo) && lo !== dbLo2) {
+        scores[lo] += 0.5;
+        sigs[lo].push(`ĐB ghép: ${dbLo2}`);
+      }
+    }
+  }
+
+  // S7 — Lô kép gan (00 11 22 … 99)
+  for (let d = 0; d < 10; d++) {
+    const lo = `${d}${d}`;
+    if (todayLoSet.has(lo)) continue;
+    const gap = gapOf(lo);
+    if (gap > 5) { scores[lo] += 1.0; sigs[lo].push(`Kép gan ${gap}ngày`); }
+  }
+
+  // Tổng hợp, sắp xếp
+  const candidates = allLo
+    .filter(lo => !todayLoSet.has(lo) && scores[lo] > 0)
+    .map(lo => ({ lo, sc: scores[lo], sigs: sigs[lo] }))
+    .sort((a, b) => b.sc - a.sc);
+
+  // Chi tiết phụ cho render
+  const ganList  = allLo.filter(lo=>!todayLoSet.has(lo))
+    .map(lo=>({lo, gap: gapOf(lo)})).sort((a,b)=>b.gap-a.gap).slice(0,10);
+  const hot14List= allLo.filter(lo=>!todayLoSet.has(lo))
+    .map(lo=>({lo, cnt: cnt14[lo]})).sort((a,b)=>b.cnt-a.cnt).slice(0,10);
+  const kepList  = Array.from({length:10},(_,d)=>`${d}${d}`)
+    .filter(lo=>!todayLoSet.has(lo))
+    .map(lo=>({lo, gap: gapOf(lo)})).sort((a,b)=>b.gap-a.gap);
+
+  // Kiểm chứng ngược (nếu có kết quả ngày hôm sau)
+  let verification = null;
+  if (next) {
+    const nextLoSet = new Set(getLo(next));
+    const top5 = candidates.slice(0, 5).map(c => c.lo);
+    const hits  = top5.filter(lo => nextLoSet.has(lo));
+    verification = { nextDate: next.date, top5, hits };
+  }
+
+  return { today, todayLo: todayLoArr, todayLoSet,
+    candidates, ganList, hot14List, kepList,
+    dbLo2, dbDuoi, dbDau, dauHot, duoiHot, verification };
+}
+
+function renderReference(data) {
+  if (!data) return '<div class="alert alert-warning">Không đủ dữ liệu cho ngày này.</div>';
+
+  const { today, todayLo, candidates, ganList, hot14List,
+          kepList, dbLo2, dbDuoi, dbDau, dauHot, duoiHot, verification } = data;
+
+  // Ngày hôm sau
+  const [yy, mm, dd] = today.date.split('-').map(Number);
+  const dt = new Date(yy, mm - 1, dd + 1);
+  const tomorrow = `${dt.getDate().toString().padStart(2,'0')}/${(dt.getMonth()+1).toString().padStart(2,'0')}/${dt.getFullYear()}`;
+
+  const top5 = candidates.slice(0, 5);
+
+  const top5Html = top5.map((c, i) => {
+    const color = ['#dc3545','#e07b00','#198754','#0d6efd','#6f42c1'][i];
+    const mainSig = c.sigs.slice(0,2).join(' · ');
+    return `<div class="text-center px-3 py-2">
+      <div style="font-size:2.4em;font-weight:900;font-family:monospace;color:${color};line-height:1">${c.lo}</div>
+      <div style="font-size:0.68em;color:#6c757d;margin-top:2px">${mainSig}</div>
+    </div>`;
+  }).join('<div style="border-left:1px solid #dee2e6;margin:8px 0"></div>');
+
+  const candRows = candidates.slice(0, 20).map((c, i) => {
+    const sigBadges = c.sigs.slice(0, 4).map(s =>
+      `<span class="badge rounded-pill bg-light text-dark border me-1" style="font-size:0.7em">${s}</span>`
+    ).join('');
+    const hi = i < 5 ? 'fw-bold text-danger' : (i < 10 ? 'text-dark' : 'text-muted');
+    return `<tr>
+      <td class="text-center text-muted small">${i+1}</td>
+      <td class="mono fs-5 ${hi}">${c.lo}</td>
+      <td class="mono text-end">${c.sc.toFixed(1)}</td>
+      <td>${sigBadges}</td>
+    </tr>`;
+  }).join('');
+
+  const ganBadges = ganList.slice(0,8).map(({lo,gap}) =>
+    `<span class="badge bg-secondary me-1 mb-1">${lo}<small class="ms-1 opacity-75">${gap}ngày</small></span>`
+  ).join('');
+
+  const hotBadges = hot14List.slice(0,8).map(({lo,cnt}) =>
+    `<span class="badge bg-danger me-1 mb-1">${lo}<small class="ms-1 opacity-75">${cnt}×</small></span>`
+  ).join('');
+
+  const kepBadges = kepList.map(({lo,gap}) =>
+    `<span class="badge bg-dark me-1 mb-1">${lo}<small class="ms-1 opacity-75">${gap}ngày</small></span>`
+  ).join('') || '<span class="text-muted small">Tất cả lô kép đã về gần đây</span>';
+
+  const duoiXArr = Array.from({length:10},(_,h)=>`${h}${dbDuoi}`).filter(lo=>!data.todayLoSet.has(lo));
+  const xDuoiArr = Array.from({length:10},(_,t)=>`${dbDuoi}${t}`).filter(lo=>!data.todayLoSet.has(lo));
+
+  const verifyHtml = verification
+    ? `<div class="alert ${verification.hits.length > 0 ? 'alert-success' : 'alert-secondary'} py-2 mb-3 small">
+        📋 <strong>Kiểm chứng ngày ${fmtDate(verification.nextDate)}:</strong>
+        Top 5 dự đoán: <strong class="mono">${verification.top5.join(' ')}</strong> →
+        Trúng <strong>${verification.hits.length}/5</strong>
+        ${verification.hits.length > 0 ? `(<span class="text-success fw-bold">${verification.hits.join(', ')}</span>)` : ''}
+      </div>`
+    : '';
+
+  return `
+    <div class="card mb-3 border-warning shadow-sm">
+      <div class="card-header bg-warning text-dark d-flex justify-content-between align-items-center">
+        <strong>🎯 Tham chiếu cho ngày ${tomorrow}</strong>
+        <span class="small opacity-75">Dựa trên: ${fmtDate(today.date)}</span>
+      </div>
+      <div class="card-body py-2">
+        <div class="small text-muted">
+          ĐB hôm nay: <strong class="text-danger mono">${pad(today.special,5)}</strong>
+          &nbsp;·&nbsp; Đề: <strong class="text-danger">${dbLo2}</strong>
+          &nbsp;·&nbsp; 27 lô: <span class="mono">${todayLo.join(' ')}</span>
+        </div>
+      </div>
+    </div>
+
+    ${verifyHtml}
+
+    <div class="card mb-3 shadow-sm">
+      <div class="card-header fw-bold">🏆 Top 5 ứng viên tổng hợp</div>
+      <div class="card-body p-2">
+        <div class="d-flex justify-content-center align-items-stretch flex-wrap gap-1 py-2 mb-3" style="border:1px solid #dee2e6;border-radius:8px;background:#fafafa">
+          ${top5Html}
+        </div>
+        <div class="table-responsive">
+          <table class="table table-sm table-hover mb-0">
+            <thead class="table-light">
+              <tr><th style="width:32px">#</th><th>Lô</th><th class="text-end">Điểm</th><th>Tín hiệu</th></tr>
+            </thead>
+            <tbody>${candRows}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-3 mb-3">
+      <div class="col-sm-6">
+        <div class="card h-100 shadow-sm">
+          <div class="card-header fw-bold py-2">⏳ Lô Gan <small class="fw-normal text-muted">(lâu chưa về)</small></div>
+          <div class="card-body py-2">${ganBadges}</div>
+        </div>
+      </div>
+      <div class="col-sm-6">
+        <div class="card h-100 shadow-sm">
+          <div class="card-header fw-bold py-2">🔥 Lô Nóng <small class="fw-normal text-muted">(14 ngày gần nhất)</small></div>
+          <div class="card-body py-2">${hotBadges}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-3 mb-3">
+      <div class="col-sm-6">
+        <div class="card h-100 shadow-sm">
+          <div class="card-header fw-bold py-2">🎯 Ghép Đặc Biệt <small class="fw-normal text-muted">${pad(today.special,5)} → đuôi ${dbDuoi}</small></div>
+          <div class="card-body py-2">
+            <div class="small mb-1">Đuôi <strong>${dbDuoi}</strong> (x${dbDuoi}): ${duoiXArr.map(lo=>`<span class="badge bg-light text-dark border me-1">${lo}</span>`).join('')}</div>
+            <div class="small mb-1">Đầu <strong>${dbDuoi}</strong> (${dbDuoi}x): ${xDuoiArr.map(lo=>`<span class="badge bg-light text-dark border me-1">${lo}</span>`).join('')}</div>
+            ${dauHot.length ? `<div class="small text-muted mt-2">Đầu hot 30ngày: <strong>${dauHot.map(d=>d+'x').join(', ')}</strong></div>` : ''}
+            ${duoiHot.length ? `<div class="small text-muted">Đuôi hot 30ngày: <strong>${duoiHot.map(d=>'x'+d).join(', ')}</strong></div>` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="col-sm-6">
+        <div class="card h-100 shadow-sm">
+          <div class="card-header fw-bold py-2">🎰 Lô Kép Gan <small class="fw-normal text-muted">(00 11 22…99)</small></div>
+          <div class="card-body py-2">${kepBadges}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="alert alert-light border small mb-0 text-muted">
+      ⚠️ <strong>Mục đích giải trí:</strong> Tín hiệu tổng hợp từ thống kê lịch sử
+      (tần suất, lô gan, cặp lô, ghép vị trí). Backtest 295 ngày cho thấy Lift ~1.0 — không có phương pháp
+      nào đảm bảo kết quả. Chơi có trách nhiệm.
+    </div>
+  `;
+}
+
+document.getElementById('btn-ref').addEventListener('click', async () => {
+  const area     = document.getElementById('ref-area');
+  const dateVal  = document.getElementById('ref-date').value || null;
+  area.innerHTML = '<div class="text-muted p-3 text-center">⏳ Đang tính toán...</div>';
+  try {
+    const allRows = await loadData();
+    const data    = computeReference(allRows, dateVal);
+    area.innerHTML = renderReference(data);
+  } catch (e) {
+    area.innerHTML = `<div class="alert alert-danger">Lỗi: ${e.message}</div>`;
+  }
+});

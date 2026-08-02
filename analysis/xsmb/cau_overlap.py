@@ -16,11 +16,11 @@ Các cầu được lấy đúng theo định nghĩa trong skill:
 
 Chỉ thống kê mô tả + backtest trung thực. KHÔNG dự đoán "số sắp về".
 """
-import csv, math, sys, statistics
+import csv, math, os, sys, statistics
 from collections import Counter, defaultdict
 from datetime import date
 
-DEFAULT_DATA = "/root/.claude/skills/loc-bo-10-bt/data/xsmb.csv"
+DEFAULT_DATA = os.environ.get("XSMB_CSV", "/root/.claude/skills/loc-bo-10-bt/data/xsmb.csv")
 
 WIDTHS = {'special': 5, 'prize1': 5, 'prize2_1': 5, 'prize2_2': 5,
           'prize3_1': 5, 'prize3_2': 5, 'prize3_3': 5, 'prize3_4': 5, 'prize3_5': 5, 'prize3_6': 5,
@@ -40,7 +40,7 @@ def load(path):
                         'loto': set(padded[p][-2:] for p in ORDER)})
     return out
 
-rows = load(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_DATA)
+rows = load(sys.argv[1] if (__name__ == "__main__" and len(sys.argv) > 1) else DEFAULT_DATA)
 N = len(rows)
 DIG = [[int(c) for p in ORDER for c in r['p'][p]] for r in rows]   # 107 chữ số/ngày
 NDIG = len(DIG[0])
@@ -198,58 +198,59 @@ def run(start, end, label):
                 tri[k][0] += 1
     return dict(label=label, n=len(idxs), base=base, per=per, byk=byk, prs=prs, tri=tri)
 
-PERIODS = [(date(2006, 1, 1), date(2015, 12, 31), '2006–2015'),
-           (date(2016, 1, 1), date(2020, 12, 31), '2016–2020'),
-           (date(2021, 1, 1), date(2023, 12, 31), '2021–2023'),
-           (date(2024, 1, 1), date(2026, 12, 31), '2024–2026')]
+if __name__ == "__main__":
+    PERIODS = [(date(2006, 1, 1), date(2015, 12, 31), '2006–2015'),
+               (date(2016, 1, 1), date(2020, 12, 31), '2016–2020'),
+               (date(2021, 1, 1), date(2023, 12, 31), '2021–2023'),
+               (date(2024, 1, 1), date(2026, 12, 31), '2024–2026')]
 
-res = [r for r in (run(a, b, l) for a, b, l in PERIODS) if r]
-allr = run(date(2006, 1, 1), date(2026, 12, 31), 'TOÀN BỘ')
+    res = [r for r in (run(a, b, l) for a, b, l in PERIODS) if r]
+    allr = run(date(2006, 1, 1), date(2026, 12, 31), 'TOÀN BỘ')
 
-print("## A. Từng cầu chạy riêng — Lift theo giai đoạn (1.00 = đúng bằng ngẫu nhiên)\n")
-print("| Cầu | " + " | ".join(r['label'] for r in res) + " | TOÀN BỘ |")
-print("|" + "---|" * (len(res) + 2))
-for n in NAMES:
-    cells = [f"{r['per'][n][0] / r['per'][n][1] / r['base']:.3f}" if r['per'][n][1] else "—" for r in res]
-    h, t = allr['per'][n]
-    print(f"| {n} | " + " | ".join(cells) + f" | {h / t / allr['base']:.3f} (z={z(h, t, allr['base']):+.1f}) |")
+    print("## A. Từng cầu chạy riêng — Lift theo giai đoạn (1.00 = đúng bằng ngẫu nhiên)\n")
+    print("| Cầu | " + " | ".join(r['label'] for r in res) + " | TOÀN BỘ |")
+    print("|" + "---|" * (len(res) + 2))
+    for n in NAMES:
+        cells = [f"{r['per'][n][0] / r['per'][n][1] / r['base']:.3f}" if r['per'][n][1] else "—" for r in res]
+        h, t = allr['per'][n]
+        print(f"| {n} | " + " | ".join(cells) + f" | {h / t / allr['base']:.3f} (z={z(h, t, allr['base']):+.1f}) |")
 
-print("\n## B. Mức trùng k (bao nhiêu cầu độc lập cùng chọn 1 số) → tỉ lệ về\n")
-for r in res + [allr]:
-    print(f"### {r['label']} — {r['n']} ngày, nền p₀={r['base']:.4f}\n")
-    print("| k | Lượt | Trúng | Tỉ lệ | Lift | z |")
+    print("\n## B. Mức trùng k (bao nhiêu cầu độc lập cùng chọn 1 số) → tỉ lệ về\n")
+    for r in res + [allr]:
+        print(f"### {r['label']} — {r['n']} ngày, nền p₀={r['base']:.4f}\n")
+        print("| k | Lượt | Trúng | Tỉ lệ | Lift | z |")
+        print("|---|---|---|---|---|---|")
+        for k in sorted(r['byk']):
+            h, t = r['byk'][k]
+            print(f"| {k} | {t} | {h} | {h / t * 100:.2f}% | {h / t / r['base']:.3f} | {z(h, t, r['base']):+.2f} |")
+        print()
+
+    print("## C. Riêng 3 cầu cố định (Cũ / X / Y) — khi ≥2 cầu ra cùng 1 số\n")
+    print("| Giai đoạn | k=1 | k=2 | k=3 | Lift k≥2 | z k≥2 |")
     print("|---|---|---|---|---|---|")
-    for k in sorted(r['byk']):
-        h, t = r['byk'][k]
-        print(f"| {k} | {t} | {h} | {h / t * 100:.2f}% | {h / t / r['base']:.3f} | {z(h, t, r['base']):+.2f} |")
-    print()
+    for r in res + [allr]:
+        c = [f"{r['tri'][k][1]} / {r['tri'][k][0] / r['tri'][k][1] * 100:.1f}%" if r['tri'][k][1] else "0 / —"
+             for k in (1, 2, 3)]
+        h2 = sum(r['tri'][k][0] for k in (2, 3))
+        t2 = sum(r['tri'][k][1] for k in (2, 3))
+        print(f"| {r['label']} | {c[0]} | {c[1]} | {c[2]} | "
+              f"{h2 / t2 / r['base']:.3f} | {z(h2, t2, r['base']):+.2f} |" if t2 else
+              f"| {r['label']} | {c[0]} | {c[1]} | {c[2]} | — | — |")
 
-print("## C. Riêng 3 cầu cố định (Cũ / X / Y) — khi ≥2 cầu ra cùng 1 số\n")
-print("| Giai đoạn | k=1 | k=2 | k=3 | Lift k≥2 | z k≥2 |")
-print("|---|---|---|---|---|---|")
-for r in res + [allr]:
-    c = [f"{r['tri'][k][1]} / {r['tri'][k][0] / r['tri'][k][1] * 100:.1f}%" if r['tri'][k][1] else "0 / —"
-         for k in (1, 2, 3)]
-    h2 = sum(r['tri'][k][0] for k in (2, 3))
-    t2 = sum(r['tri'][k][1] for k in (2, 3))
-    print(f"| {r['label']} | {c[0]} | {c[1]} | {c[2]} | "
-          f"{h2 / t2 / r['base']:.3f} | {z(h2, t2, r['base']):+.2f} |" if t2 else
-          f"| {r['label']} | {c[0]} | {c[1]} | {c[2]} | — | — |")
+    print("\n## D. Từng cặp cầu — chỉ tính số CẢ HAI cùng chọn\n")
+    print("| Cặp cầu | Lượt trùng | Trúng | Tỉ lệ | Lift toàn bộ | z | Lift 2024–2026 |")
+    print("|---|---|---|---|---|---|---|")
+    recent = res[-1]
+    for (a, b), (h, t) in sorted(allr['prs'].items(), key=lambda x: -(x[1][0] / x[1][1] if x[1][1] else 0)):
+        if t < 100:
+            continue
+        hr, tr = recent['prs'][(a, b)]
+        rec = f"{hr / tr / recent['base']:.3f} (n={tr})" if tr >= 20 else "mẫu nhỏ"
+        print(f"| {a} + {b} | {t} | {h} | {h / t * 100:.2f}% | {h / t / allr['base']:.3f} | "
+              f"{z(h, t, allr['base']):+.2f} | {rec} |")
 
-print("\n## D. Từng cặp cầu — chỉ tính số CẢ HAI cùng chọn\n")
-print("| Cặp cầu | Lượt trùng | Trúng | Tỉ lệ | Lift toàn bộ | z | Lift 2024–2026 |")
-print("|---|---|---|---|---|---|---|")
-recent = res[-1]
-for (a, b), (h, t) in sorted(allr['prs'].items(), key=lambda x: -(x[1][0] / x[1][1] if x[1][1] else 0)):
-    if t < 100:
-        continue
-    hr, tr = recent['prs'][(a, b)]
-    rec = f"{hr / tr / recent['base']:.3f} (n={tr})" if tr >= 20 else "mẫu nhỏ"
-    print(f"| {a} + {b} | {t} | {h} | {h / t * 100:.2f}% | {h / t / allr['base']:.3f} | "
-          f"{z(h, t, allr['base']):+.2f} | {rec} |")
-
-zs = [abs(z(h, t, allr['base'])) for h, t in allr['prs'].values() if t >= 100]
-thr = abs(statistics.NormalDist().inv_cdf(1 - 0.05 / (2 * len(zs))))
-print(f"\n## E. Hiệu chỉnh đa so sánh\n")
-print(f"- Số cặp kiểm định: {len(zs)} | |z| lớn nhất: {max(zs):.2f}")
-print(f"- Ngưỡng Bonferroni (α=0.05): |z| > {thr:.2f} → {sum(1 for v in zs if v > thr)} cặp vượt ngưỡng")
+    zs = [abs(z(h, t, allr['base'])) for h, t in allr['prs'].values() if t >= 100]
+    thr = abs(statistics.NormalDist().inv_cdf(1 - 0.05 / (2 * len(zs))))
+    print(f"\n## E. Hiệu chỉnh đa so sánh\n")
+    print(f"- Số cặp kiểm định: {len(zs)} | |z| lớn nhất: {max(zs):.2f}")
+    print(f"- Ngưỡng Bonferroni (α=0.05): |z| > {thr:.2f} → {sum(1 for v in zs if v > thr)} cặp vượt ngưỡng")

@@ -9,7 +9,7 @@ Nếu có cơ chế bù trừ, phải thấy ÍT NHẤT MỘT trong các dấu h
   D. Độ lệch giữa các con phải CO LẠI theo thời gian
   E. Con vừa về hôm qua → hôm nay về ít hơn
 
-    python3 kiem_thuyet_bu.py
+    python3 kiem_thuyet_bu.py [số kỳ gần nhất cần đo, mặc định toàn bộ]
 """
 import sys, math
 from collections import Counter, defaultdict
@@ -32,7 +32,11 @@ def z(h, t, p=None):
 print(f"# Kiểm giả thuyết bù trừ — {N} kỳ, {rows[0]['date']} → {rows[-1]['date']}")
 print(f"\nNền: mỗi con về **{p0*100:.2f}%** số kỳ.\n")
 
-START = 100          # cần 100 kỳ lịch sử trước khi đo
+RECENT = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+START = max(100, N - RECENT) if RECENT else 100   # cần ≥100 kỳ lịch sử trước khi đo
+if RECENT:
+    print(f"> Chỉ đo **{N - START} kỳ gần nhất** ({rows[START]['date']:%d/%m/%Y} → "
+          f"{rows[-1]['date']:%d/%m/%Y}); lịch sử trước đó vẫn dùng để tính gan/tần suất.\n")
 
 # ── A. Tần suất 30 ngày qua → hôm sau ────────────────────────────────────────
 print("## A. Con về NHIỀU trong 30 ngày qua thì hôm sau thế nào?\n")
@@ -125,7 +129,7 @@ print("\nNếu có cơ chế bù trừ, độ lệch chuẩn phải CO LẠI v�
 # ── E. Vừa về hôm qua → hôm nay? ─────────────────────────────────────────────
 print("\n## E. Con vừa về hôm qua, và vừa về 2–3 hôm liên tiếp\n")
 seq = defaultdict(lambda: [0, 0])
-for i in range(3, N):
+for i in range(max(3, START), N):
     for n in ALL:
         k = hit[n][i-1] + hit[n][i-2] + hit[n][i-3]
         key = (hit[n][i-1], k)
@@ -179,7 +183,54 @@ strategy("10 con DƯ nhất (cửa sổ 100)", lambda n, r, g: r[n], 100, rev=Tr
 strategy("10 con NÓNG nhất (cửa sổ 30)", lambda n, r, g: r[n], 30, rev=True)
 strategy("10 con cố định 00–09 (đối chứng)", lambda n, r, g: int(n) if int(n) < 10 else 999, 100)
 
+# ── G. Cửa sổ 30 ngày đẹp có báo hiệu 30 ngày kế tiếp không? ────────────────
+print("\n## G. Một cửa sổ 30 ngày đẹp có nói được gì về 30 ngày kế tiếp?\n")
+import statistics
+
+def daily_hits(keyfn, W, rev=False):
+    out = []
+    runw = {n: sum(hit[n][100 - W:100]) for n in ALL}
+    g = {n: 0 for n in ALL}
+    for i in range(100):
+        for n in ALL:
+            g[n] = 0 if hit[n][i] else g[n] + 1
+    for i in range(100, N):
+        sc = {n: keyfn(n, runw, g) for n in ALL}
+        pick = sorted(ALL, key=lambda n: ((-sc[n], n) if rev else (sc[n], n)))[:10]
+        out.append(sum(hit[n][i] for n in pick))
+        for n in ALL:
+            runw[n] += hit[n][i] - hit[n][i - W]
+            g[n] = 0 if hit[n][i] else g[n] + 1
+    return out
+
+for label, keyfn, W in [("10 con THIẾU nhất (cửa sổ 30)", lambda n, r, g: r[n], 30),
+                        ("10 con GAN nhất", lambda n, r, g: -g[n], 100)]:
+    d = daily_hits(keyfn, W)
+    M = len(d)
+    wins = [sum(d[k:k + 30]) / 300 for k in range(M - 29)]
+    cur = wins[-1]
+    better = sum(1 for w in wins if w >= cur)
+    pairs = [(wins[k], wins[k + 30]) for k in range(0, len(wins) - 30, 30)]
+    mx = statistics.mean(x for x, _ in pairs)
+    my = statistics.mean(y for _, y in pairs)
+    sx = statistics.pstdev([x for x, _ in pairs])
+    sy = statistics.pstdev([y for _, y in pairs])
+    r = sum((x - mx) * (y - my) for x, y in pairs) / len(pairs) / (sx * sy)
+    nxt = [y for x, y in pairs if x >= cur]
+    print(f"### {label}\n")
+    print(f"- Toàn lịch sử: {sum(d):,}/{M*10:,} = {sum(d)/(M*10)*100:.2f}% "
+          f"(lift {sum(d)/(M*10)/p0:.3f})")
+    print(f"- Cửa sổ 30 ngày cuối: {sum(d[-30:])}/300 = {cur*100:.2f}% (lift {cur/p0:.3f})")
+    print(f"- Số cửa sổ 30 ngày trong lịch sử tốt bằng hoặc hơn: "
+          f"**{better:,}/{len(wins):,} = {better/len(wins)*100:.1f}%**")
+    print(f"- Phân bố cửa sổ 30 ngày: trung vị {statistics.median(wins)*100:.2f}%, "
+          f"tốt nhất {max(wins)*100:.2f}%, tệ nhất {min(wins)*100:.2f}%")
+    print(f"- Tương quan cửa sổ này ↔ cửa sổ kế tiếp: **r = {r:+.3f}** (n={len(pairs)} cặp)")
+    if nxt:
+        print(f"- Sau {len(nxt)} lần cửa sổ tốt như hiện tại, 30 ngày kế tiếp đạt trung bình "
+              f"**{statistics.mean(nxt)*100:.2f}%** (lift {statistics.mean(nxt)/p0:.3f})\n")
+
 print("\n## Kết luận\n")
 print("Cơ chế bù trừ nếu tồn tại phải hiện ra ở A, B, C hoặc E dưới dạng lift lệch rõ "
-      "khỏi 1,00 theo đúng một chiều, ở D dưới dạng độ lệch co lại, và ở F dưới dạng "
-      "chiến lược bù lãi hơn đối chứng. Xem số liệu ở trên.")
+      "khỏi 1,00 theo đúng một chiều, ở D dưới dạng độ lệch co lại, ở F dưới dạng "
+      "chiến lược bù lãi hơn đối chứng, và ở G dưới dạng cửa sổ tốt kéo theo cửa sổ tốt.")
